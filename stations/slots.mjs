@@ -2,6 +2,7 @@ import { releaseAvailable } from '../catalog/releases.mjs';
 import { digest, ensure, fields, indexed, own, phrase } from '../protocol/value.mjs';
 import { keyOf, keyValid } from '../trust/keys.mjs';
 import { familyOf, permit, poolOf } from '../trust/scope.mjs';
+import { carrierOfStation, openReplacementForStation, registerCarrier } from './carriers.mjs';
 
 export function stationOf(state, id) {
   return indexed(state.stations, id, 'station', '台架');
@@ -30,23 +31,32 @@ export function enrollStation(state, actor, raw, ctx) {
   ensure(Object.values(state.stations).filter((item) => item.family === family.id).length < family.stationLimit,
     'station_limit', '此台架族已达到登记上限');
   const key = stationCredential(state, family.id, raw.key, ctx.now);
+  const carrierId = 'carrier-' + ctx.request;
   const station = { id: ctx.request, pool: pool.id, family: family.id, label: phrase(raw.label), key,
-    slots: { a: factory(ctx.now), b: null }, boot: 'a', floor: 0, reservation: null, trial: null,
-    blocked: null, isolation: null, lastMaintenance: null };
+    carrier: carrierId, slots: { a: factory(ctx.now), b: null }, boot: 'a', floor: 0, reservation: null, trial: null,
+    blocked: null, isolation: null, lastMaintenance: null, replacement: null, replacementHistory: [] };
   state.stations[station.id] = station;
-  return { id: station.id, pool: station.pool, boot: station.boot, floor: station.floor };
+  registerCarrier(state, { id: carrierId, station: station.id, pool: pool.id, family: family.id,
+    generation: 1, kind: 'original', label: '随逻辑台位登记的原始合成载体', proof: null,
+    registeredAt: ctx.now, registeredBy: actor, key, factoryProof: null,
+    status: 'active', retiredAt: null, replacement: null, caseId: null,
+    slots: null, boot: station.boot, floor: station.floor });
+  return { id: station.id, pool: station.pool, carrier: carrierId, boot: station.boot, floor: station.floor };
 }
 
 export function rebindStation(state, actor, raw, ctx) {
   fields(raw, ['kind', 'station', 'key', 'reason', 'proof']);
   const station = stationOf(state, raw.station);
   permit(state, actor, 'controller', station.pool);
+  ensure(!openReplacementForStation(state, station.id), 'replacement_open',
+    '台架更换办理中：载体交割须走更换流程，不能只换签名公钥');
   ensure(!station.reservation && !station.trial, 'station_busy', '台架有待办理的更新');
   const old = keyOf(state, station.key);
   ensure(!keyValid(old, ctx.now), 'station_key_live', '原签名资格尚可使用');
   const key = stationCredential(state, station.family, raw.key, ctx.now, station.id);
   ensure(key !== old.id, 'station_key', '应使用新登记的签名资格');
   station.key = key;
+  carrierOfStation(state, station).key = key;
   station.lastMaintenance = { actor, at: ctx.now, kind: 'rebind', prior: old.id,
     next: key, reason: phrase(raw.reason), proof: digest(raw.proof) };
   return { id: station.id, previous: old.id, key };

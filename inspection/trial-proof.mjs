@@ -7,7 +7,7 @@ import { stationOf } from '../stations/slots.mjs';
 import { keyOf } from '../trust/keys.mjs';
 import { familyOf, permit } from '../trust/scope.mjs';
 
-function checkSample(channel, sample, key, work, stage, station, family, release) {
+export function checkSample(channel, sample, key, work, stage, station, family, release) {
   const raw = sample.receipt.body;
   ensure(channels.includes(channel) && raw.channel === channel && sample.key === work.observationKey &&
     sample.receipt.key === key.id && key.family === station.family && key.purpose === 'station' &&

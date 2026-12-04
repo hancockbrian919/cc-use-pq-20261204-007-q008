@@ -1,5 +1,6 @@
 import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
 import { digest, ensure, fields, indexed, int, names, own, phrase, stamp, time } from '../protocol/value.mjs';
+import { rerunGrantFor } from '../stations/carriers.mjs';
 import { stationOf } from '../stations/slots.mjs';
 import { permit, poolOf } from '../trust/scope.mjs';
 
@@ -84,7 +85,20 @@ export function slotEntitlement(state, plan, station, now) {
   ensure(planLive(state, plan, now) && station.pool === plan.pool && station.family === releaseOf(state, plan.release).family &&
     plan.cohort.includes(station.id), 'plan_scope', '此台架当前不在批准范围内');
   ensure(plan.pilots.includes(station.id) || plan.expansion, 'pilot_only', '非试点台架应等待独立扩面');
-  ensure(!own(plan.progress, station.id), 'plan_station_used', '此工作单的台架已有办理事实');
+  const prior = own(plan.progress, station.id);
+  if (prior) {
+    const grant = rerunGrantFor(state, plan.id, station);
+    if (grant) {
+      // 更换交割后，主管已判定可按原批准范围在新载体上重办：
+      // 进度记录必须挂在同一更换案例与 rerun 决定上，防止借旧记录复用。
+      ensure(prior.replacement === grant.caseId && prior.replacementDecision === 'rerun',
+        'plan_station_used', '此工作单的台架已有办理事实');
+    } else if (prior.replacementDecision === 're-review') {
+      ensure(false, 'plan_rereview_required', '该台位的此工作单已判定须重新审核，请重新提交并批准工作单');
+    } else {
+      ensure(false, 'plan_station_used', '此工作单的台架已有办理事实');
+    }
+  }
   const occupied = Object.values(state.stations).filter((item) => item.pool === plan.pool && item.reservation);
   ensure(occupied.length < poolOf(state, plan.pool).trialLimit &&
     occupied.filter((item) => item.reservation.plan === plan.id).length < plan.concurrent,

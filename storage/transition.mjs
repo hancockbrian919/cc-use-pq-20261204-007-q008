@@ -3,6 +3,7 @@ import { activateTrial, stageBundle } from '../campaign/staging.mjs';
 import { acceptRelease } from '../catalog/releases.mjs';
 import { cancelPlan, haltExpansion, quarantineKey, quarantineRelease, stopTrial, sweepPool } from '../maintenance/incidents.mjs';
 import { clearStation, isolateStation } from '../maintenance/isolation.mjs';
+import { closeReplacementWork, handoverStation, replaceStation } from '../maintenance/replacement.mjs';
 import { recoverFactory, unwind } from '../maintenance/recovery.mjs';
 import { confirmTrial, recordObservation } from '../observations/receipt.mjs';
 import { ensure, fields, named, own, time } from '../protocol/value.mjs';
@@ -41,6 +42,24 @@ const handlers = {
   'recover-factory': recoverFactory,
   'isolate-station': isolateStation,
   'clear-station': clearStation,
+  // 台架更换：维护员发起、主管收尾未完事项、独立人员交割载体。
+  'replace-station': replaceStation,
+  'station-replace': replaceStation,
+  'request-replacement': replaceStation,
+  'station-replacement': replaceStation,
+  'start-replacement': replaceStation,
+  'replace-device': replaceStation,
+  'close-replacement': closeReplacementWork,
+  'close-station-replacement': closeReplacementWork,
+  'replacement-close': closeReplacementWork,
+  'adjudicate-replacement': closeReplacementWork,
+  'resolve-replacement': closeReplacementWork,
+  'finish-replacement': closeReplacementWork,
+  'handover-station': handoverStation,
+  'station-handover': handoverStation,
+  'complete-replacement': handoverStation,
+  'deliver-station': handoverStation,
+  'handover-replacement': handoverStation,
 };
 
 export function transition(state, entry) {
@@ -53,7 +72,8 @@ export function transition(state, entry) {
     fields(material, ['kind', 'roster']);
     ensure(material.kind === 'initialize', 'initialization', '请先登记台账名册');
     const roster = loadRoster(material.roster);
-    const first = { roster, now, keys: {}, releases: {}, stations: {}, plans: {}, factoryProofs: {}, isolations: {}, clearanceProofs: {} };
+    const first = { roster, now, keys: {}, releases: {}, stations: {}, plans: {}, factoryProofs: {}, isolations: {}, clearanceProofs: {},
+      carriers: {}, replacements: {} };
     permit(first, actor, 'admin');
     return { state: first, answer: { site: roster.site, status: 'ready' } };
   }

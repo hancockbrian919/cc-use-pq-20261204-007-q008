@@ -1,6 +1,7 @@
 import { checkBundle } from '../catalog/manifest.mjs';
 import { releaseOf } from '../catalog/releases.mjs';
 import { ensure, fields, stamp } from '../protocol/value.mjs';
+import { ensureCarrierBinding } from '../stations/carriers.mjs';
 import { installCandidate, stableSlot, stationKeyUsable, stationOf, stationRole } from '../stations/slots.mjs';
 import { familyOf } from '../trust/scope.mjs';
 import { planLive, planOf, recordProgress, slotEntitlement } from './plan.mjs';
@@ -13,6 +14,7 @@ export function stageBundle(state, actor, raw, ctx) {
   ensure(!station.reservation && !station.trial, 'station_busy', '台架已有预装包');
   stableSlot(state, station);
   slotEntitlement(state, plan, station, ctx.now);
+  ensureCarrierBinding(state, station);
   ensure(stationKeyUsable(state, station, ctx.now), 'station_key', '台架签名资格当前不可用');
   const release = releaseOf(state, plan.release);
   ensure(release.version > station.floor, 'rollback_floor', '版本号必须高于台架已确认的安全下限');
@@ -34,6 +36,7 @@ export function activateTrial(state, actor, raw, ctx) {
   const previous = stableSlot(state, station);
   ensure(planLive(state, plan, ctx.now), 'activation_window', '当前不允许试启此工作单');
   ensure(stationKeyUsable(state, station, ctx.now), 'station_key', '台架签名资格当前不可用');
+  ensureCarrierBinding(state, station);
   const slot = station.slots[reservation.slot];
   ensure(slot.release === plan.release && slot.manifest === plan.manifest && slot.version > station.floor,
     'activation_material', '预装材料已不符合批准范围');

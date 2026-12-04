@@ -75,6 +75,83 @@ function planIssues(state, plan, issue) {
   }
 }
 
+function replacementIssues(state, issue) {
+  const carriers = state.carriers ?? {};
+  const replacements = state.replacements ?? {};
+  const activeCount = new Map();
+  for (const carrier of Object.values(carriers)) {
+    const station = own(state.stations, carrier.station);
+    if (!station) {
+      issue(carrier.id)('carrier_station');
+      continue;
+    }
+    if (carrier.status === 'active') {
+      activeCount.set(station.id, (activeCount.get(station.id) ?? 0) + 1);
+      if (station.carrier !== carrier.id) issue(carrier.id)('carrier_link');
+      if (station.key !== carrier.key) issue(carrier.id)('carrier_key');
+      const key = own(state.keys, carrier.key);
+      if (!key || key.purpose !== 'station' || key.family !== carrier.family) issue(carrier.id)('carrier_key_scope');
+    } else if (carrier.status === 'retired') {
+      const record = own(replacements, carrier.replacement);
+      if (!record || record.status !== 'handed-over' || !carrier.slots || !carrier.boot) {
+        issue(carrier.id)('carrier_archive');
+      }
+    } else {
+      issue(carrier.id)('carrier_status');
+    }
+    if (carrier.proof && Object.values(carriers).filter((item) => item.proof === carrier.proof).length > 1) {
+      issue(carrier.id)('carrier_proof');
+    }
+  }
+  for (const station of Object.values(state.stations)) {
+    if (!own(carriers, station.carrier)) {
+      issue(station.id)('carrier_link');
+    } else if (activeCount.get(station.id) !== 1) {
+      issue(station.id)('carrier_active');
+    }
+    for (const id of station.replacementHistory ?? []) {
+      if (!own(replacements, id)) issue(station.id)('replacement_history');
+    }
+    if (station.replacement && !own(replacements, station.replacement)) issue(station.id)('replacement_pointer');
+  }
+  for (const record of Object.values(replacements)) {
+    const station = own(state.stations, record.station);
+    if (!station) {
+      issue(record.id)('replacement_station');
+      continue;
+    }
+    const oldCarrier = own(carriers, record.oldCarrier);
+    if (!oldCarrier || oldCarrier.station !== station.id) issue(record.id)('replacement_old_carrier');
+    if (record.status === 'handed-over') {
+      const handover = record.handover ?? {};
+      const carrier = own(carriers, handover.carrier);
+      // 交割引入的载体必须归属该台位且由本案例登记；它可能已被更晚的更换退役。
+      if (!carrier || carrier.station !== station.id || carrier.caseId !== record.id) {
+        issue(record.id)('handover_carrier');
+      }
+      if (carrier?.status === 'active' && station.carrier !== handover.carrier) {
+        issue(record.id)('handover_current');
+      }
+      if (station.floor < handover.floorBefore) issue(record.id)('floor_carry');
+      if (!oldCarrier || oldCarrier.status !== 'retired' || oldCarrier.replacement !== record.id) {
+        issue(record.id)('old_carrier_retire');
+      }
+    }
+    for (const [planId, adjudication] of Object.entries(record.adjudications ?? {})) {
+      const plan = own(state.plans, planId);
+      const progress = plan?.progress?.[station.id];
+      if (!plan || !progress || progress.replacement !== record.id ||
+        progress.replacementDecision !== adjudication.decision) {
+        issue(record.id)('rerun_link');
+      }
+      const archivedTrial = adjudication.archived?.trial;
+      if (archivedTrial && stamp(archivedTrial.samples) !== archivedTrial.proof) {
+        issue(record.id)('archive_proof');
+      }
+    }
+  }
+}
+
 export function inspectState(state, actor) {
   permit(state, actor, 'auditor');
   const issues = [];
@@ -84,6 +161,7 @@ export function inspectState(state, actor) {
     stationIssues(state, station, highest.get(station.id) ?? 0, collect(station.id));
   }
   for (const plan of Object.values(state.plans)) planIssues(state, plan, collect(plan.id));
+  replacementIssues(state, collect);
   for (const isolation of Object.values(state.isolations)) {
     const station = own(state.stations, isolation.station);
     const current = station?.isolation === isolation.id;

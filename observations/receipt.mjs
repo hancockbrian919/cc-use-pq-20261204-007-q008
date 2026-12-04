@@ -2,6 +2,7 @@ import { releaseOf } from '../catalog/releases.mjs';
 import { planLive, planOf, recordProgress } from '../campaign/plan.mjs';
 import { parseEnvelope } from '../protocol/signature.mjs';
 import { digest, ensure, fields, flag, int, named, option, own, phrase, stamp, time } from '../protocol/value.mjs';
+import { ensureCarrierBinding } from '../stations/carriers.mjs';
 import { stationKeyUsable, stationOf, stationRole } from '../stations/slots.mjs';
 import { trustedEnvelope } from '../trust/keys.mjs';
 import { familyOf } from '../trust/scope.mjs';
@@ -47,6 +48,7 @@ export function recordObservation(state, actor, raw, ctx) {
   const plan = planOf(state, trial.plan);
   ensure(planLive(state, plan, ctx.now), 'trial_state', '试启已停止接收现场证据');
   const signer = trustedEnvelope(state, envelope, 'station', station.family, entry.observed, ctx.now, station.key);
+  ensureCarrierBinding(state, station);
   const family = familyOf(state, station.family);
   const release = releaseOf(state, trial.release);
   const passed = observationMatches(entry, family, release);
@@ -75,6 +77,7 @@ export function confirmTrial(state, actor, raw, ctx) {
   ensure(ctx.now < trial.deadline && planLive(state, plan, ctx.now) &&
     stationKeyUsable(state, station, ctx.now) && observationStatus(trial).complete,
     'confirmation_evidence', '现场证据不足或已过复核窗口');
+  ensureCarrierBinding(state, station);
   const slot = station.slots[trial.slot];
   ensure(station.boot === trial.slot && slot.version > station.floor && slot.release === trial.release,
     'confirmation_slot', '启动位置与现场证据不一致');

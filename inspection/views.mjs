@@ -3,9 +3,12 @@ import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
 import { observationStatus } from '../observations/receipt.mjs';
 import { ensure, fields, named, option, own, page, stamp, time } from '../protocol/value.mjs';
 import { authenticate } from '../protocol/signature.mjs';
+import { carrierOfStation } from '../stations/carriers.mjs';
 import { availableSlot, stableSlot, stationKeyUsable, stationOf } from '../stations/slots.mjs';
 import { keyOf, keyValid } from '../trust/keys.mjs';
 import { actorOf, mayInspect, permit, poolOf } from '../trust/scope.mjs';
+import { carrierEvidenceView, replacementProofView } from './replacement-proof.mjs';
+import { replacementView } from '../maintenance/replacement.mjs';
 import { slotCustody } from './custody.mjs';
 import { previewImpact } from './impact.mjs';
 import { proofView } from './trial-proof.mjs';
@@ -18,6 +21,7 @@ function stationView(state, actor, raw, at) {
   fields(raw, ['station']);
   const station = stationOf(state, raw.station);
   scope(state, actor, station.pool);
+  const carrier = carrierOfStation(state, station);
   const trial = station.trial ? {
     id: station.trial.id, activated: station.trial.activated, deadline: station.trial.deadline,
     overdue: at >= station.trial.deadline, ...observationStatus(station.trial),
@@ -27,10 +31,45 @@ function stationView(state, actor, raw, at) {
   ]));
   return {
     id: station.id, pool: station.pool, label: station.label, key: station.key, keyUsable: stationKeyUsable(state, station, at),
+    carrier: station.carrier, carrierStatus: carrier.status, carrierGeneration: carrier.generation,
+    replacement: station.replacement ?? null,
     slots, trial, boot: station.boot, floor: station.floor, reservation: station.reservation,
     blocked: station.blocked,
     isolation: station.isolation ? own(state.isolations, station.isolation)?.reason : null, lastMaintenance: station.lastMaintenance,
   };
+}
+
+function replacementsView(state, actor, raw) {
+  fields(raw, ['pool'], ['after', 'limit', 'status']);
+  const pool = poolOf(state, raw.pool);
+  scope(state, actor, pool.id);
+  const wanted = raw.status === undefined ? null : option(raw.status, ['open', 'handed-over']);
+  const rows = Object.values(state.replacements ?? {})
+    .filter((record) => record.pool === pool.id)
+    .map((record) => ({
+      id: record.id, station: record.station, status: record.status,
+      requestedBy: record.requestedBy, requestedAt: record.requestedAt,
+      oldCarrier: record.oldCarrier, currentCarrier: record.handover?.carrier ?? null,
+      floorBefore: record.handover?.floorBefore ?? null, floorAfter: record.handover?.floorAfter ?? null,
+      decisions: Object.fromEntries(Object.entries(record.adjudications).map(([plan, item]) => [plan, item.decision])),
+      at: record.handover?.at ?? null,
+    }));
+  return { pool: pool.id, ...page(rows.filter((row) => !wanted || row.status === wanted), raw) };
+}
+
+function replacementQueryView(state, actor, raw, at) {
+  const result = replacementView(state, actor, raw, at);
+  const station = stationOf(state, result.station);
+  scope(state, actor, station.pool);
+  return result;
+}
+
+function replacementProofQuery(state, actor, raw) {
+  return replacementProofView(state, actor, raw);
+}
+
+function carrierEvidenceQuery(state, actor, raw, at) {
+  return carrierEvidenceView(state, actor, raw, at);
 }
 
 function status(state, plan, at) {
@@ -145,6 +184,10 @@ const views = {
   station: stationView, plan: planView, plans: plansView, 'pool-load': loadView,
   'slot-custody': slotCustody, 'station-isolations': isolationView, 'trial-proof': proofView, 'preview-impact': previewImpact,
   eligibility: eligible, 'release-evidence': releaseEvidence,
+  replacement: replacementQueryView, 'station-replacement': replacementQueryView,
+  replacements: replacementsView,
+  'replacement-proof': replacementProofQuery, 'replacement-evidence': replacementProofQuery,
+  'carrier-evidence': carrierEvidenceQuery,
 };
 
 export function query(state, actor, document, current) {

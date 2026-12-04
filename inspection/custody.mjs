@@ -1,6 +1,7 @@
 import { planOf } from '../campaign/plan.mjs';
 import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
 import { ensure, fields, option, own } from '../protocol/value.mjs';
+import { carrierOf } from '../stations/carriers.mjs';
 import { stationOf } from '../stations/slots.mjs';
 import { permit } from '../trust/scope.mjs';
 import { proofView } from './trial-proof.mjs';
@@ -27,15 +28,23 @@ function checkVersion(state, actor, slot, station) {
 }
 
 export function slotCustody(state, actor, raw) {
-  fields(raw, ['station', 'slot']);
+  fields(raw, ['station', 'slot'], ['carrier']);
   permit(state, actor, 'auditor');
   const station = stationOf(state, raw.station);
   const position = option(raw.slot, ['a', 'b']);
-  const slot = station.slots[position];
+  // 指定 carrier 时核验已退役载体归档的槽位事实；缺省核验台位当前载体。
+  const slots = raw.carrier === undefined ? station.slots : (() => {
+    const carrier = carrierOf(state, raw.carrier);
+    ensure(carrier.station === station.id, 'carrier_scope', '载体不属于该逻辑台位');
+    ensure(carrier.slots, 'slot_custody', '该载体没有归档槽位材料');
+    return carrier.slots;
+  })();
+  const slot = slots[position];
   ensure(slot && slot.confirmedAt !== null, 'slot_custody', '此槽位没有可核验的已确认记录');
   ensure(slot.release === null || slot.confirmation, 'slot_custody', '槽位缺少原试启复核');
   const detail = slot.release === null ? checkFactory(state, slot, station) : checkVersion(state, actor, slot, station);
-  return { station: station.id, position, active: station.boot === position, version: slot.version,
+  return { station: station.id, position, carrier: raw.carrier ?? station.carrier,
+    active: raw.carrier === undefined && station.boot === position, version: slot.version,
     floor: station.floor, manifest: slot.manifest, ...detail };
 }
 
